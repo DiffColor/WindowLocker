@@ -41,7 +41,7 @@
     <system:String x:Key="DisableAdministrator">관리자 계정 비활성화</system:String>
     <system:String x:Key="DisableHardwareAcceleration">하드웨어 가속 사용 중지</system:String>
     <system:String x:Key="DisableRemoteDesktop">원격 데스크톱 비활성화</system:String>
-    <system:String x:Key="DisableWindowsUpdate">Windows Update 사용 중지</system:String>
+    <system:String x:Key="DisableWindowsUpdate">Windows Update 무기한 연기</system:String>
     <system:String x:Key="DisableSmartScreen">Windows SmartScreen 사용 중지</system:String>
     <system:String x:Key="DisableSmartAppControl">스마트 앱 컨트롤 사용 중지</system:String>
     <system:String x:Key="DisableUAC">사용자 계정 컨트롤(UAC) 사용 중지</system:String>

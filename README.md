@@ -31,7 +31,7 @@ WindowLocker는 Windows 시스템을 키오스크나 전시용 디스플레이�
 - **관리자 계정 비활성화**: Windows 관리자 계정을 비활성화합니다.
 - **Smart App Control 비활성화**: Smart App Control 및 SmartScreen 정책을 비활성화합니다.
 - **UAC(사용자 계정 컨트롤) 비활성화**: 권한 상승 프롬프트를 비활성화합니다.
-- **Windows Update 비활성화**: 자동 업데이트를 중지합니다.
+- **Windows Update 무기한 연기**: 업데이트 일시 중지(약 20년)와 정책 연기·기능 버전 고정으로 자동 업데이트를 미룹니다.
 
 ### 4. 키오스크/사이니지 모드
 
