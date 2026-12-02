@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -1211,35 +1212,23 @@ namespace WindowLocker.Managers
         {
             try
             {
-                ServiceController sc = new ServiceController("wuauserv");
+                // 서비스/hosts 차단은 최신 Windows에서 WaaSMedicSvc 자가복구와 Defender(HostsFileHijack)로 무력화된다.
+                // 기존 차단 흔적은 정리하고, Windows가 스스로 되돌리지 않는 공식 일시중지/연기 설정으로 업데이트를 미룬다.
+                EnableService("wuauserv");
+                EnableService("WaaSMedicSvc");
+                EnableService("UsoSvc");
+                EnableScheduledTasks();
+                RestoreHostsFile();
 
                 if (enabled)
                 {
-                    Debug.WriteLine("Windows Update 서비스를 활성화합니다...\n");
-
-                    EnableService("wuauserv");
-                    EnableService("WaaSMedicSvc");
-                    EnableService("UsoSvc");
-
-                    EnableScheduledTasks();
                     RestoreRegistry();
-                    RestoreHostsFile();
-
-                    Debug.WriteLine("Windows Update 서비스가 활성화되었습니다.\n");
+                    Debug.WriteLine("Windows Update 연기 설정을 해제했습니다.\n");
                 }
                 else
                 {
-                    Debug.WriteLine("Windows Update 서비스를 비활성화 및 중지합니다...\n");
-
-                    DisableService("wuauserv");
-                    DisableService("WaaSMedicSvc");
-                    DisableService("UsoSvc");
-
-                    DisableScheduledTasks();
                     SetRegistry();
-                    BlockHostsFile();
-
-                    Debug.WriteLine("Windows Update 서비스가 비활성화되었습니다.\n");
+                    Debug.WriteLine("Windows Update를 무기한 연기했습니다.\n");
                 }
             }
             catch (Exception ex)
@@ -1249,45 +1238,42 @@ namespace WindowLocker.Managers
         }
 
         #region Windows Update Helper Methods
-        static void DisableService(string serviceName)
-        {
-            ExecuteCommand("sc", $"stop {serviceName}");
-            ExecuteCommand("sc", $"config {serviceName} start= disabled");
-        }
+        private const string WuUxSettingsKey = @"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
+        private const string WuPolicyKey = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
+        private const int WuMaxPauseDays = 7300; // 약 20년
 
-        static void DisableScheduledTasks()
+        private static readonly string[] WuPauseValueNames =
         {
-            string[] tasks = new[]
-            {
+            "PauseFeatureUpdatesStartTime", "PauseFeatureUpdatesEndTime",
+            "PauseQualityUpdatesStartTime", "PauseQualityUpdatesEndTime",
+            "PauseUpdatesStartTime", "PauseUpdatesExpiryTime"
+        };
+
+        private static readonly string[] WuPolicyValueNames =
+        {
+            "DeferFeatureUpdates", "DeferFeatureUpdatesPeriodInDays",
+            "DeferQualityUpdates", "DeferQualityUpdatesPeriodInDays",
+            "TargetReleaseVersion", "ProductVersion", "TargetReleaseVersionInfo",
+            "ExcludeWUDriversInQualityUpdate", "DoNotConnectToWindowsUpdateInternetLocations"
+        };
+
+        private static readonly string[] WuAuPolicyValueNames =
+        {
+            "NoAutoUpdate", "AUOptions", "NoAutoRebootWithLoggedOnUsers"
+        };
+
+        private static readonly string[] WuScheduledTasks =
+        {
             @"\Microsoft\Windows\UpdateOrchestrator\ScheduleScan",
             @"\Microsoft\Windows\WindowsUpdate\Scheduled Start"
         };
 
-            foreach (var task in tasks)
-            {
-                ExecuteCommand("schtasks", $"/Change /TN \"{task}\" /Disable");
-            }
-        }
-
-        static void BlockHostsFile()
+        private static readonly string[] WuHostsBlockEntries =
         {
-            string hostsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\etc\hosts");
-            string[] blockEntries = new[]
-            {
             "0.0.0.0 update.microsoft.com",
             "0.0.0.0 windowsupdate.microsoft.com",
             "0.0.0.0 download.windowsupdate.com"
         };
-
-            var lines = File.ReadAllLines(hostsPath).ToList();
-            foreach (var entry in blockEntries)
-            {
-                if (!lines.Contains(entry))
-                    lines.Add(entry);
-            }
-
-            File.WriteAllLines(hostsPath, lines);
-        }
 
         static void EnableService(string serviceName)
         {
@@ -1297,61 +1283,102 @@ namespace WindowLocker.Managers
 
         static void EnableScheduledTasks()
         {
-            string[] tasks = new[]
-            {
-            @"\Microsoft\Windows\UpdateOrchestrator\ScheduleScan",
-            @"\Microsoft\Windows\WindowsUpdate\Scheduled Start"
-        };
-
-            foreach (var task in tasks)
+            foreach (var task in WuScheduledTasks)
             {
                 ExecuteCommand("schtasks", $"/Change /TN \"{task}\" /Enable");
-            }
-        }
-
-        static void RestoreRegistry()
-        {
-            const string baseKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
-            const string auKey = baseKey + @"\AU";
-
-            try
-            {
-                RegistryKey key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate", writable: true);
-                key?.DeleteValue("DoNotConnectToWindowsUpdateInternetLocations", false);
-
-                RegistryKey au = key?.OpenSubKey("AU", writable: true);
-                au?.DeleteValue("NoAutoUpdate", false);
-                au?.DeleteValue("AUOptions", false);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"레지스트리 복원 중 오류: {ex.Message}");
             }
         }
 
         static void RestoreHostsFile()
         {
             string hostsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\etc\hosts");
-            string[] blockEntries = new[]
-            {
-            "0.0.0.0 update.microsoft.com",
-            "0.0.0.0 windowsupdate.microsoft.com",
-            "0.0.0.0 download.windowsupdate.com"
-        };
-
             var lines = File.ReadAllLines(hostsPath).ToList();
-            lines = lines.Where(line => !blockEntries.Contains(line.Trim())).ToList();
-            File.WriteAllLines(hostsPath, lines);
+            if (lines.RemoveAll(line => WuHostsBlockEntries.Contains(line.Trim())) > 0)
+                File.WriteAllLines(hostsPath, lines);
         }
 
         static void SetRegistry()
         {
-            const string keyPath = @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
-            Registry.SetValue(keyPath, "NoAutoUpdate", 1, RegistryValueKind.DWord);
-            Registry.SetValue(keyPath, "AUOptions", 1, RegistryValueKind.DWord); // 1: 알림만
+            DateTime now = DateTime.UtcNow;
+            string start = now.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            string end = now.AddDays(WuMaxPauseDays - 1).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
 
-            const string wuKey = @"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate";
-            Registry.SetValue(wuKey, "DoNotConnectToWindowsUpdateInternetLocations", 1, RegistryValueKind.DWord);
+            using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            {
+                // 1) 설정 앱의 '업데이트 일시 중지'를 약 20년으로 연장 (Home 포함 전 에디션)
+                using (RegistryKey ux = hklm.CreateSubKey(WuUxSettingsKey, true))
+                {
+                    ux.SetValue("FlightSettingsMaxPauseDays", WuMaxPauseDays, RegistryValueKind.DWord);
+                    foreach (string name in WuPauseValueNames)
+                        ux.SetValue(name, name.EndsWith("StartTime") ? start : end, RegistryValueKind.String);
+                }
+
+                // 2) Windows Update for Business 정책 연기 + 현재 기능 버전 고정 (Pro/Enterprise/Education)
+                using (RegistryKey wu = hklm.CreateSubKey(WuPolicyKey, true))
+                {
+                    wu.SetValue("DeferFeatureUpdates", 1, RegistryValueKind.DWord);
+                    wu.SetValue("DeferFeatureUpdatesPeriodInDays", 365, RegistryValueKind.DWord);
+                    wu.SetValue("DeferQualityUpdates", 1, RegistryValueKind.DWord);
+                    wu.SetValue("DeferQualityUpdatesPeriodInDays", 30, RegistryValueKind.DWord);
+                    wu.SetValue("ExcludeWUDriversInQualityUpdate", 1, RegistryValueKind.DWord);
+                    wu.DeleteValue("DoNotConnectToWindowsUpdateInternetLocations", false);
+                    PinCurrentFeatureRelease(hklm, wu);
+
+                    using (RegistryKey au = wu.CreateSubKey("AU", true))
+                    {
+                        au.SetValue("NoAutoUpdate", 1, RegistryValueKind.DWord);
+                        au.SetValue("AUOptions", 2, RegistryValueKind.DWord); // 2: 다운로드 전 알림
+                        au.SetValue("NoAutoRebootWithLoggedOnUsers", 1, RegistryValueKind.DWord);
+                    }
+                }
+            }
+        }
+
+        static void PinCurrentFeatureRelease(RegistryKey hklm, RegistryKey wu)
+        {
+            using (RegistryKey cv = hklm.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+            {
+                string displayVersion = cv?.GetValue("DisplayVersion") as string;
+                if (string.IsNullOrWhiteSpace(displayVersion) ||
+                    !int.TryParse(cv.GetValue("CurrentBuild") as string, out int build))
+                    return;
+
+                wu.SetValue("TargetReleaseVersion", 1, RegistryValueKind.DWord);
+                wu.SetValue("ProductVersion", build >= 22000 ? "Windows 11" : "Windows 10", RegistryValueKind.String);
+                wu.SetValue("TargetReleaseVersionInfo", displayVersion, RegistryValueKind.String);
+            }
+        }
+
+        static void RestoreRegistry()
+        {
+            try
+            {
+                using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+                {
+                    using (RegistryKey ux = hklm.OpenSubKey(WuUxSettingsKey, true))
+                    {
+                        ux?.DeleteValue("FlightSettingsMaxPauseDays", false);
+                        foreach (string name in WuPauseValueNames)
+                            ux?.DeleteValue(name, false);
+                    }
+
+                    using (RegistryKey wu = hklm.OpenSubKey(WuPolicyKey, true))
+                    {
+                        foreach (string name in WuPolicyValueNames)
+                            wu?.DeleteValue(name, false);
+
+                        using (RegistryKey au = wu?.OpenSubKey("AU", true))
+                        {
+                            foreach (string name in WuAuPolicyValueNames)
+                                au?.DeleteValue(name, false);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"레지스트리 복원 중 오류: {ex.Message}");
+            }
         }
 
         #endregion
